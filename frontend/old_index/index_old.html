@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Band-L Server</title>
+</head>
+<body>
+  <h1>Band-L Server Dashboard</h1>
+
+  <!-- Stats -->
+  <h2>System Stats</h2>
+  <pre id="stats"></pre>
+
+  <!-- Heure -->
+  <h2>Clock</h2>
+  <p>RPi time: <span id="piTime">--</span></p>
+  <p>Browser time: <span id="browserTime">--</span></p>
+  <button onclick="setClock()">Set Pi Clock from Browser</button>
+
+  <!-- Mesures live -->
+  <h2>Live Measures</h2>
+  <button onclick="startStream()">Start Live</button>
+  <button onclick="stopStream()">Stop Live</button>
+  <pre id="live"></pre>
+
+  <!-- Fake generator -->
+  <h2>Fake Data Generator</h2>
+  <button onclick="startFake()">Start Fake</button>
+  <button onclick="stopFake()">Stop Fake</button>
+  <pre id="fakeStatus"></pre>
+
+  <!-- Graph -->
+  <h2>Live Graph</h2>
+  <canvas id="liveChart" width="600" height="300"></canvas>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+  // --- Variables globales ---
+  let eventSource = null;
+
+  // --- Fake generator ---
+  async function startFake() {
+    let res = await fetch("/fake/start", {method: "POST"});
+    let json = await res.json();
+    document.getElementById("fakeStatus").textContent =
+      "Start: " + JSON.stringify(json);
+  }
+
+  async function stopFake() {
+    let res = await fetch("/fake/stop", {method: "POST"});
+    let json = await res.json();
+    document.getElementById("fakeStatus").textContent =
+      "Stop: " + JSON.stringify(json);
+  }
+
+  // --- Stats via SSE ---
+  const statsSource = new EventSource("/stats/stream");
+  statsSource.onmessage = function(event) {
+    let data = JSON.parse(event.data);
+    document.getElementById("stats").textContent =
+      JSON.stringify(data, null, 2);
+    document.getElementById("piTime").textContent = data.time_pi;
+    document.getElementById("browserTime").textContent = new Date().toISOString();
+  };
+
+  // --- Set Clock ---
+  async function setClock() {
+    let iso = new Date().toISOString();
+    let res = await fetch("/time/set", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({iso_time: iso})
+    });
+    let json = await res.json();
+    alert("Clock set: " + JSON.stringify(json));
+  }
+
+  // --- Graphique temps-réel ---
+  const ctx = document.getElementById("liveChart").getContext("2d");
+  const liveChart = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: [], // temps (X)
+      datasets: [
+        {
+          label: "up1 (H pol)",
+          borderColor: "blue",
+          data: [],
+        },
+        {
+          label: "up2 (V pol)",
+          borderColor: "red",
+          data: [],
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      scales: {
+        x: {
+          title: { display: true, text: "Time" }
+        },
+        y: {
+          title: { display: true, text: "Voltage" }
+        }
+      }
+    }
+  });
+
+  function updateChart(data) {
+    const time = data.time;
+    liveChart.data.labels.push(time);
+    liveChart.data.datasets[0].data.push(data.up1);
+    liveChart.data.datasets[1].data.push(data.up2);
+
+    // garder seulement les 50 derniers points
+    if (liveChart.data.labels.length > 50) {
+      liveChart.data.labels.shift();
+      liveChart.data.datasets[0].data.shift();
+      liveChart.data.datasets[1].data.shift();
+    }
+    liveChart.update();
+  }
+
+  // --- Stream des mesures ---
+  function startStream() {
+    if (eventSource) return;
+    eventSource = new EventSource("/stream");
+    eventSource.onmessage = function(event) {
+      let data = JSON.parse(event.data);
+
+      // Debug : afficher dans la console navigateur
+      console.log("Received:", data);
+
+      // texte
+      document.getElementById("live").textContent =
+        `t=${data.time}, up1=${data.up1}, up2=${data.up2}`;
+
+      // graphique
+      updateChart(data);
+    };
+  }
+
+  function stopStream() {
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+      document.getElementById("live").textContent = "Stopped.";
+    }
+  }
+  </script>
+</body>
+</html>

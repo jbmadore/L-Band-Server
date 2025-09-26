@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Band-L Server</title>
+</head>
+<body>
+  <h1>Band-L Server Dashboard</h1>
+
+  <!-- Stats -->
+  <h2>System Stats</h2>
+  <pre id="stats"></pre>
+
+  <!-- Heure -->
+  <h2>Clock</h2>
+  <p>RPi time: <span id="piTime">--</span></p>
+  <p>Browser time: <span id="browserTime">--</span></p>
+  <button onclick="setClock()">Set Pi Clock from Browser</button>
+
+  <!-- Fake + Stream -->
+  <h2>Fake Data Generator & Live Measures</h2>
+  <button onclick="startFake()">Start Fake</button>
+  <button onclick="stopFake()">Stop Fake</button>
+  <pre id="fakeStatus"></pre>
+  <pre id="live"></pre>
+
+  <!-- Graph -->
+  <h2>Live Graph</h2>
+  <canvas id="liveChart" width="600" height="300"></canvas>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+  let eventSource = null;
+
+  // --- Stats via SSE ---
+  const statsSource = new EventSource("/stats/stream");
+  statsSource.onmessage = function(event) {
+    let data = JSON.parse(event.data);
+    document.getElementById("stats").textContent =
+      JSON.stringify(data, null, 2);
+    document.getElementById("piTime").textContent = data.time_pi;
+    document.getElementById("browserTime").textContent = new Date().toISOString();
+  };
+
+  // --- Set Clock ---
+  async function setClock() {
+    let iso = new Date().toISOString();
+    let res = await fetch("/time/set", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({iso_time: iso})
+    });
+    let json = await res.json();
+    alert("Clock set: " + JSON.stringify(json));
+  }
+
+  // --- Graph ---
+  const ctx = document.getElementById("liveChart").getContext("2d");
+  const liveChart = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: [],
+      datasets: [
+        { label: "up1 (H pol)", borderColor: "blue", data: [] },
+        { label: "up2 (V pol)", borderColor: "red", data: [] }
+      ]
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      scales: {
+        x: { title: { display: true, text: "Time" } },
+        y: { title: { display: true, text: "Voltage" } }
+      }
+    }
+  });
+
+  function updateChart(data) {
+    liveChart.data.labels.push(data.time);
+    liveChart.data.datasets[0].data.push(data.up1);
+    liveChart.data.datasets[1].data.push(data.up2);
+
+    if (liveChart.data.labels.length > 50) {
+      liveChart.data.labels.shift();
+      liveChart.data.datasets[0].data.shift();
+      liveChart.data.datasets[1].data.shift();
+    }
+    liveChart.update();
+  }
+
+  // --- Fake control ---
+  async function startFake() {
+    let res = await fetch("/fake/start", {method: "POST"});
+    let json = await res.json();
+    document.getElementById("fakeStatus").textContent =
+      "Start: " + JSON.stringify(json);
+
+    // démarrer automatiquement le stream
+    if (!eventSource) {
+      console.log("Connecting to /stream...");
+      eventSource = new EventSource("/stream");
+      eventSource.onmessage = function(event) {
+        let data = JSON.parse(event.data);
+        console.log("Received:", data);
+
+        document.getElementById("live").textContent =
+          `t=${data.time}, up1=${data.up1}, up2=${data.up2}`;
+
+        updateChart(data);
+      };
+    }
+  }
+
+  async function stopFake() {
+    let res = await fetch("/fake/stop", {method: "POST"});
+    let json = await res.json();
+    document.getElementById("fakeStatus").textContent =
+      "Stop: " + JSON.stringify(json);
+
+    // fermer le stream en même temps
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+      document.getElementById("live").textContent = "Stopped.";
+    }
+  }
+  </script>
+</body>
+</html>

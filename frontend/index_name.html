@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Band-L Server – Mesures</title>
+  <style>
+    .tab {
+      overflow: hidden;
+      border-bottom: 1px solid #ccc;
+    }
+    .tab button {
+      background-color: #f1f1f1;
+      float: left;
+      border: none;
+      outline: none;
+      cursor: pointer;
+      padding: 10px 16px;
+      transition: 0.3s;
+    }
+    .tab button:hover { background-color: #ddd; }
+    .tab button.active { background-color: #ccc; }
+    .tabcontent {
+      display: none;
+      padding: 20px;
+      border: 1px solid #ccc;
+      border-top: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>Band-L Server Dashboard</h1>
+
+  <!-- Tabs -->
+  <div class="tab">
+    <button class="tablinks" onclick="openTab(event, 'Live')" id="defaultOpen">Live</button>
+    <button class="tablinks" onclick="openTab(event, 'Timed')">Mesure limitée</button>
+  </div>
+
+  <!-- Onglet Live -->
+  <div id="Live" class="tabcontent">
+    <h2>Stream continu</h2>
+    <button onclick="startFake()">Start Fake</button>
+    <button onclick="stopFake()">Stop Fake</button>
+    <pre id="fakeStatus"></pre>
+    <pre id="live"></pre>
+    <canvas id="liveChart" width="600" height="300"></canvas>
+  </div>
+
+  <!-- Onglet Mesure limitée -->
+  <div id="Timed" class="tabcontent">
+    <h2>Mesure sur durée</h2>
+    <label>Durée (secondes) :
+      <input type="number" id="duration" value="30">
+    </label>
+    <button onclick="startTimed()">Démarrer la mesure</button>
+    <pre id="timedStatus"></pre>
+    <pre id="timedLive"></pre>
+    <canvas id="timedChart" width="600" height="300"></canvas>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+  let eventSource = null;
+
+  // --- Tabs logic ---
+  function openTab(evt, tabName) {
+    let tabcontent = document.getElementsByClassName("tabcontent");
+    for (let i = 0; i < tabcontent.length; i++) {
+      tabcontent[i].style.display = "none";
+    }
+    let tablinks = document.getElementsByClassName("tablinks");
+    for (let i = 0; i < tablinks.length; i++) {
+      tablinks[i].className = tablinks[i].className.replace(" active", "");
+    }
+    document.getElementById(tabName).style.display = "block";
+    evt.currentTarget.className += " active";
+  }
+  document.getElementById("defaultOpen").click();
+
+  // --- Chart helper ---
+  function makeChart(ctxId, label1="up1", label2="up2") {
+    const ctx = document.getElementById(ctxId).getContext("2d");
+    return new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          { label: label1, borderColor: "blue", data: [] },
+          { label: label2, borderColor: "red", data: [] }
+        ]
+      },
+      options: { responsive: true, animation: false }
+    });
+  }
+
+  const liveChart = makeChart("liveChart");
+  const timedChart = makeChart("timedChart");
+
+  function updateChart(chart, data) {
+    chart.data.labels.push(data.time);
+    chart.data.datasets[0].data.push(data.up1);
+    chart.data.datasets[1].data.push(data.up2);
+    if (chart.data.labels.length > 50) {
+      chart.data.labels.shift();
+      chart.data.datasets[0].data.shift();
+      chart.data.datasets[1].data.shift();
+    }
+    chart.update();
+  }
+
+  // --- Live control ---
+  async function startFake() {
+    let res = await fetch("/fake/start", {method: "POST"});
+    let json = await res.json();
+    document.getElementById("fakeStatus").textContent = "Start: " + JSON.stringify(json);
+
+    if (!eventSource) {
+      eventSource = new EventSource("/stream");
+      eventSource.onmessage = function(event) {
+        let data = JSON.parse(event.data);
+        console.log("Live received:", data);
+        document.getElementById("live").textContent =
+          `t=${data.time}, up1=${data.up1}, up2=${data.up2}`;
+        updateChart(liveChart, data);
+      };
+    }
+  }
+
+  async function stopFake() {
+    let res = await fetch("/fake/stop", {method: "POST"});
+    let json = await res.json();
+    document.getElementById("fakeStatus").textContent = "Stop: " + JSON.stringify(json);
+
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+  }
+
+  // --- Timed measurement ---
+  async function startTimed() {
+    let duration = parseInt(document.getElementById("duration").value) * 1000;
+    document.getElementById("timedStatus").textContent =
+      "Mesure démarrée pour " + duration/1000 + "s";
+
+    // reset graphique avant chaque mesure
+    timedChart.data.labels = [];
+    timedChart.data.datasets[0].data = [];
+    timedChart.data.datasets[1].data = [];
+    timedChart.update();
+
+    // 1) lancer fake
+    await fetch("/fake/start", {method: "POST"});
+
+    // 2) ouvrir stream
+    let es = new EventSource("/stream");
+    es.onmessage = function(event) {
+      let data = JSON.parse(event.data);
+      console.log("Timed received:", data);
+      document.getElementById("timedLive").textContent =
+        `t=${data.time}, up1=${data.up1}, up2=${data.up2}`;
+      updateChart(timedChart, data);
+    };
+
+    // 3) stopper après durée
+    setTimeout(async () => {
+      es.close();
+      await fetch("/fake/stop", {method: "POST"});
+      document.getElementById("timedStatus").textContent += " ...terminée.";
+    }, duration);
+  }
+  </script>
+</body>
+</html>

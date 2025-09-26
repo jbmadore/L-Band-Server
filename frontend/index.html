@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>L-Band User Interface</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #f8f9fa;
+      font-family: Arial, sans-serif;
+      color: #333;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+    .logo {
+      height: 100px;
+    }
+    .header h1 {
+      flex: 1;
+      text-align: center;
+      margin: 0;
+    }
+
+    /* Layout principal */
+    .main {
+      display: flex;
+      gap: 20px;
+    }
+
+    /* Colonne gauche */
+    .sidebar {
+      width: 250px;
+      background: #fff;
+      border-radius: 8px;
+      padding: 15px;
+      box-shadow: 0px 2px 6px rgba(0,0,0,0.1);
+    }
+
+    /* Colonne droite */
+    .content {
+      flex: 1;
+      background: #fff;
+      border-radius: 8px;
+      padding: 15px;
+      box-shadow: 0px 2px 6px rgba(0,0,0,0.1);
+    }
+
+    /* Onglets */
+    .tab-container {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 10px;
+    }
+    .tab {
+      display: flex;
+      gap: 5px;
+    }
+    .tab button {
+      background: #e9ecef;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 6px 6px 0 0;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    .tab button:hover {
+      background: #dee2e6;
+    }
+    .tab button.active {
+      background: #007bff;
+      color: white;
+    }
+
+    /* Contenu onglets */
+    .tabcontent {
+      display: none;
+      padding: 15px;
+      border: 1px solid #ccc;
+      border-top: none;
+      border-radius: 0 0 8px 8px;
+      background: #fff;
+      margin-bottom: 20px;
+    }
+
+    /* Boutons */
+    button {
+      background: #007bff;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 16px;
+      margin: 5px 0;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button:hover {
+      background: #0056b3;
+    }
+
+    /* Logs */
+    pre {
+      max-height: 200px;
+      overflow-y: auto;
+      background: #f1f1f1;
+      padding: 10px;
+      border-radius: 6px;
+    }
+
+    /* Graphiques */
+    canvas {
+      width: 100% !important;
+      height: 300px !important;
+    }
+  </style>
+</head>
+<body>
+  <!-- Bandeau logos -->
+  <div class="header">
+    <img src="grimp_vector_ungroup.svg" alt="Logo gauche" class="logo left">
+    <h1>L-Band Interface</h1>
+    <img src="UdeS_logo_h_rgb.svg" alt="Logo droite" class="logo right">
+  </div>
+
+  <!-- Layout principal -->
+  <div class="main">
+    <!-- Sidebar -->
+    <div class="sidebar">
+      <h2>System</h2>
+      <pre id="stats">--</pre>
+
+      <h2>Clock</h2>
+      <p>RPi time: <span id="piTime">--</span></p>
+      <p>Browser time: <span id="browserTime">--</span></p>
+      <button onclick="setClock()">Sync</button>
+    </div>
+
+    <!-- Dashboard -->
+    <div class="content">
+      <!-- Onglets -->
+      <div class="tab-container">
+        <div class="tab">
+          <button class="tablinks" onclick="openTab(event, 'Live')" id="defaultOpen">Live</button>
+          <button class="tablinks" onclick="openTab(event, 'Timed')">Timed measurement</button>
+        </div>
+      </div>
+
+      <!-- Onglet Live -->
+      <div id="Live" class="tabcontent">
+        <h2>Continuous Stream</h2>
+        <button onclick="startFake()">Start Fake</button>
+        <button onclick="stopFake()">Stop Fake</button>
+        <pre id="fakeStatus"></pre>
+        <pre id="live"></pre>
+        <canvas id="liveChart"></canvas>
+      </div>
+
+      <!-- Onglet Timed -->
+      <div id="Timed" class="tabcontent">
+        <h2>Measurement Timer</h2>
+        <label>Timer (seconds) :
+          <input type="number" id="duration" value="30" min="1">
+        </label>
+        <button onclick="startTimed()">Start Measurement</button>
+        <pre id="timedStatus"></pre>
+        <canvas id="timedChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chart.js en local -->
+  <script src="chart.min.js"></script>
+  <script>
+  let eventSourceLive = null;
+
+  // Onglets
+  function openTab(evt, tabName) {
+    let i, tabcontent, tablinks;
+    tabcontent = document.getElementsByClassName("tabcontent");
+    for (i = 0; i < tabcontent.length; i++) tabcontent[i].style.display = "none";
+    tablinks = document.getElementsByClassName("tablinks");
+    for (i = 0; i < tablinks.length; i++) tablinks[i].className = tablinks[i].className.replace(" active", "");
+    document.getElementById(tabName).style.display = "block";
+    evt.currentTarget.className += " active";
+  }
+  document.getElementById("defaultOpen").click();
+
+  // Chart helper
+  function makeChart(ctxId, title, label1="up1", label2="up2") {
+    const ctx = document.getElementById(ctxId).getContext("2d");
+    return new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          { label: label1, borderColor: "#007bff", data: [], tension: 0.3 },
+          { label: label2, borderColor: "#28a745", data: [], tension: 0.3 }
+        ]
+      },
+      options: {
+        responsive: true,
+        animation: false,
+        plugins: {
+          title: { display: true, text: title, font: { size: 18 } }
+        }
+      }
+    });
+  }
+
+  const liveChart = makeChart("liveChart", "L-Band Brightness Temperature");
+  const timedChart = makeChart("timedChart", "L-Band Brightness Temperature");
+
+  function updateChart(chart, data) {
+    chart.data.labels.push(data.time);
+    chart.data.datasets[0].data.push(data.up1);
+    chart.data.datasets[1].data.push(data.up2);
+    if (chart.data.labels.length > 50) {
+      chart.data.labels.shift();
+      chart.data.datasets[0].data.shift();
+      chart.data.datasets[1].data.shift();
+    }
+    chart.update();
+  }
+
+  // Fake control
+  async function startFake() {
+    let res = await fetch("/fake/start", {method: "POST"});
+    let json = await res.json();
+    document.getElementById("fakeStatus").textContent = "Start: " + JSON.stringify(json);
+
+    if (eventSourceLive) eventSourceLive.close();
+    eventSourceLive = new EventSource("/stream");
+    eventSourceLive.onmessage = function(event) {
+      let data = JSON.parse(event.data);
+      document.getElementById("live").textContent = `t=${data.time}, up1=${data.up1}, up2=${data.up2}`;
+      updateChart(liveChart, data);
+    };
+  }
+
+  async function stopFake() {
+    let res = await fetch("/fake/stop", {method: "POST"});
+    let json = await res.json();
+    document.getElementById("fakeStatus").textContent = "Stop: " + JSON.stringify(json);
+    if (eventSourceLive) {
+      eventSourceLive.close();
+      eventSourceLive = null;
+    }
+  }
+
+  // Timed
+  async function startTimed() {
+    let duration = parseInt(document.getElementById("duration").value) * 1000;
+    document.getElementById("timedStatus").textContent = "Mesure démarrée pour " + duration/1000 + "s";
+
+    timedChart.data.labels = [];
+    timedChart.data.datasets[0].data = [];
+    timedChart.data.datasets[1].data = [];
+    timedChart.update();
+
+    await fetch("/fake/start", {method: "POST"});
+    let es = new EventSource("/stream");
+    es.onmessage = function(event) {
+      let data = JSON.parse(event.data);
+      updateChart(timedChart, data);
+    };
+
+    setTimeout(async () => {
+      es.close();
+      await fetch("/fake/stop", {method: "POST"});
+      document.getElementById("timedStatus").textContent += " ...terminée.";
+    }, duration);
+  }
+
+  // Stats via SSE
+  const statsSource = new EventSource("/stats/stream");
+  statsSource.onmessage = function(event) {
+    let data = JSON.parse(event.data);
+    document.getElementById("stats").textContent = JSON.stringify(data, null, 2);
+    document.getElementById("piTime").textContent = data.time_pi;
+    document.getElementById("browserTime").textContent = new Date().toISOString();
+  };
+
+  // Set Clock
+  async function setClock() {
+    let iso = new Date().toISOString();
+    let res = await fetch("/time/set", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({iso_time: iso})
+    });
+    let json = await res.json();
+    alert("Clock set: " + JSON.stringify(json));
+  }
+  </script>
+</body>
+</html>
